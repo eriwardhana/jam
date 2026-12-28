@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sinkron Jam LS02</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6f8;--fg:#14212b;--ac:#006d8f;--on:#fff}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10161b;--fg:#e8eef2;--ac:#4cc3e0;--on:#06151b}}
+body{margin:0;padding:24px;font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg);text-align:center}
+#clock{font-size:3rem;margin:24px 0;font-variant-numeric:tabular-nums}
+button{width:100%;max-width:360px;padding:18px;font-size:1.2rem;border:0;border-radius:12px;background:var(--ac);color:var(--on)}
+button:disabled{opacity:.5}
+#log{margin-top:20px;white-space:pre-wrap;text-align:left;max-width:360px;margin-inline:auto}
+</style>
+</head>
+<body>
+<h1>Sinkron Jam AUKEY LS02</h1>
+<div id="clock"></div>
+<button id="btn">Sinkron sekarang</button>
+<div id="log"></div>
+<script>
+const uuid = n => BluetoothUUID.canonicalUUID(n);
+const btn = document.getElementById('btn'), out = document.getElementById('log');
+const log = t => out.textContent += t + '\n';
+let device;
+
+setInterval(() => {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString('id-ID');
+}, 250);
+
+btn.onclick = async () => {
+  out.textContent = '';
+  btn.disabled = true;
+  try {
+    if (!navigator.bluetooth) throw new Error('Browser ini tidak mendukung Web Bluetooth. Buka lewat Chrome, alamat https.');
+    device = device || await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'AUKEY' }],
+      optionalServices: [uuid(0x55ff)]
+    });
+    log('Menyambung ke ' + device.name + '...');
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(uuid(0x55ff));
+    const tx = await service.getCharacteristic(uuid(0x33f1));
+    const rx = await service.getCharacteristic(uuid(0x33f2));
+
+    let done;
+    const reply = new Promise(res => done = res);
+    rx.addEventListener('characteristicvaluechanged', e => {
+      if (e.target.value.getUint8(0) === 0xa3) done(true);
+    });
+    await rx.startNotifications();
+
+    const d = new Date(), y = d.getFullYear();
+    await tx.writeValue(new Uint8Array([0xa3, y >> 8, y & 255, d.getMonth() + 1,
+      d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()]));
+
+    const ok = await Promise.race([reply, new Promise(res => setTimeout(() => res(false), 5000))]);
+    log(ok ? 'Berhasil. Jam menerima waktu ' + d.toLocaleString('id-ID')
+           : 'Perintah terkirim, tetapi jam tidak membalas. Cek layar jam.');
+  } catch (err) {
+    log('Gagal: ' + err.message);
+    device = undefined;
+  } finally {
+    if (device && device.gatt.connected) device.gatt.disconnect();
+    btn.disabled = false;
+  }
+};
+</script>
+</body>
+</html>
